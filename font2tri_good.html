@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>中文字形三角化实验室</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/earcut@2.2.4/dist/earcut.min.js"></script>
+    <script src="https://unpkg.com/opentype.js@1.3.4/dist/opentype.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap');
+        body { font-family: 'Noto Sans SC', sans-serif; background-color: #f3f4f6; }
+        .canvas-container { position: relative; width: 100%; height: 520px; background: white; border-radius: 0.5rem; box-shadow: inset 0 2px 4px 0 rgba(0, 0, 0, 0.06); overflow: hidden; }
+        canvas { display: block; width: 100%; height: 100%; }
+        .step-card { transition: all 0.3s ease; border-left: 4px solid transparent; }
+        .step-card.active { border-left-color: #3b82f6; background-color: #eff6ff; }
+        .loading-overlay { position: absolute; top: 0; left: 0; right: 0; bottom: 0; background: rgba(255,255,255,0.92); display: flex; align-items: center; justify-content: center; z-index: 10; }
+        .btn-hover { transition: all 0.2s; }
+        .btn-hover:hover { transform: translateY(-1px); }
+    </style>
+</head>
+<body class="text-gray-800 h-screen flex flex-col">
+
+<header class="bg-white shadow-sm z-10">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+        <div class="flex items-center gap-3">
+            <div class="w-10 h-10 bg-blue-600 rounded-lg flex items-center justify-center text-white font-bold text-xl">
+                <i class="fa-solid fa-shapes"></i>
+            </div>
+            <h1 class="text-xl font-bold text-gray-900">字形三角化实验室 <span class="text-xs font-normal text-gray-500 ml-2">Canvas 2D版</span></h1>
+        </div>
+        <div class="flex items-center gap-4">
+            <button onclick="app.reset()" class="px-3 py-1.5 text-sm bg-gray-100 hover:bg-gray-200 rounded flex items-center gap-1 btn-hover"><i class="fa-solid fa-rotate-right"></i> 重置</button>
+            <button onclick="app.exportJson()" class="px-3 py-1.5 text-sm bg-blue-50 text-blue-600 hover:bg-blue-100 rounded flex items-center gap-1 btn-hover"><i class="fa-solid fa-download"></i> 导出数据</button>
+        </div>
+    </div>
+</header>
+
+<main class="flex-1 max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+    <div class="lg:col-span-4 flex flex-col gap-6">
+        <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
+            <h2 class="text-lg font-semibold mb-4 flex items-center gap-2">
+                <i class="fa-solid fa-pen-nib text-blue-500"></i> 输入配置
+            </h2>
+            <div class="space-y-4">
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-1">输入单个汉字</label>
+                    <div class="flex gap-2">
+                        <input type="text" id="charInput" value="明" maxlength="1" class="flex-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm border p-3 text-center text-3xl font-serif">
+                        <button onclick="app.processChar()" class="bg-blue-600 text-white px-5 py-2 rounded-md hover:bg-blue-700 transition shadow-sm font-medium btn-hover">生成</button>
+                    </div>
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-1">上传本地字体 (TTF/OTF)</label>
+                    <input type="file" id="fontUpload" accept=".ttf,.otf" class="w-full text-sm border p-2 rounded">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-1">渲染模式</label>
+                    <select id="renderMode" onchange="app.draw()" class="block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm border p-2">
+                        <option value="original">原始轮廓</option>
+                        <option value="direction">方向检测</option>
+                        <option value="triangulation">三角化网格</option>
+                    </select>
+                </div>
+            </div>
+        </div>
+
+        <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-100 flex-1">
+            <h2 class="text-lg font-semibold mb-4 flex items-center gap-2">
+                <i class="fa-solid fa-list-ol text-blue-500"></i> 算法步骤
+            </h2>
+            <div class="space-y-3" id="stepsContainer"></div>
+        </div>
+    </div>
+
+    <div class="lg:col-span-8 flex flex-col gap-6">
+        <div class="bg-white p-1 rounded-xl shadow-sm border border-gray-100 flex-1 flex flex-col">
+            <div class="p-4 border-b border-gray-100 flex justify-between items-center">
+                <h3 class="font-medium text-gray-900">可视化视图</h3>
+                <div class="flex gap-3 text-xs">
+                    <span class="flex items-center gap-1"><span class="w-3 h-3 rounded-full bg-green-500"></span> 外轮廓</span>
+                    <span class="flex items-center gap-1"><span class="w-3 h-3 rounded-full bg-red-500"></span> 内孔洞</span>
+                    <span class="flex items-center gap-1"><span class="w-3 h-3 rounded-full bg-blue-400"></span> 三角网格</span>
+                </div>
+            </div>
+            <div class="canvas-container flex-1 relative" id="canvasWrapper">
+                <canvas id="mainCanvas"></canvas>
+                <div id="loading" class="loading-overlay hidden">
+                    <div class="flex flex-col items-center">
+                        <i class="fa-solid fa-circle-notch fa-spin text-4xl text-blue-600 mb-3"></i>
+                        <span class="text-sm text-gray-500">正在解析字形...</span>
+                    </div>
+                </div>
+            </div>
+            <div class="p-4 bg-gray-50 border-t border-gray-100 text-sm text-gray-600 flex justify-between">
+                <span id="statusText">初始化中...</span>
+                <span id="statsText">顶点: 0 | 轮廓: 0 | 三角形: 0</span>
+            </div>
+        </div>
+    </div>
+</main>
+
+<script>
+    class Point {
+        constructor(x, y) { this.x = Math.round(x); this.y = Math.round(y); }
+    }
+
+    class Polygon {
+        constructor(points, isHole = false) {
+            this.points = points;
+            this.isHole = isHole;
+            this.area = this.calcArea();
+            this.center = this.calcCenter();
+        }
+        calcArea() {
+            let a = 0; const p = this.points, n = p.length;
+            for (let i = 0, j = n - 1; i < n; j = i++) a += (p[j].x + p[i].x) * (p[j].y - p[i].y);
+            return a * 0.5;
+        }
+        calcCenter() {
+            let x = 0, y = 0, n = this.points.length;
+            this.points.forEach(p => { x += p.x; y += p.y; });
+            return new Point(x / n, y / n);
+        }
+        contains(pt) {
+            let inside = false;
+            const pts = this.points;
+            const len = pts.length;
+            for (let i = 0, j = len - 1; i < len; j = i++) {
+                const yi = pts[i].y, yj = pts[j].y;
+                if (((yi > pt.y) !== (yj > pt.y)) &&
+                    (pt.x < (pts[j].x - pts[i].x) * (pt.y - pts[i].y) / (yj - yi) + pts[i].x))
+                    inside = !inside;
+            }
+            return inside;
+        }
+    }
+
+    let font = null;
+
+    function parseGlyphFromFont(char, size = 280, ox = 60, oy = 60) {
+        if (!font) return [];
+        
+        const glyph = font.charToGlyph(char);
+        const path = glyph.getPath(0, 240, size);
+        const contours = [];
+        let pts = [];
+        
+        path.commands.forEach(c => {
+            if (c.type === 'M' && pts.length) {
+                contours.push([...pts]);
+                pts = [];
+            }
+            if (c.type === 'M' || c.type === 'L') {
+                pts.push(new Point(c.x + ox, c.y - oy));
+            }
+            if (c.type === 'Q') {
+                const last = pts[pts.length - 1];
+                const cp = new Point(c.x1 + ox, c.y1 - oy);
+                const to = new Point(c.x + ox, c.y - oy);
+                for (let i = 1; i <= 8; i++) {
+                    const t = i / 8;
+                    const x = (1 - t) ** 2 * last.x + 2 * (1 - t) * t * cp.x + t ** 2 * to.x;
+                    const y = (1 - t) ** 2 * last.y + 2 * (1 - t) * t * cp.y + t ** 2 * to.y;
+                    pts.push(new Point(x, y));
+                }
+            }
+        });
+        
+        if (pts.length) contours.push([...pts]);
+        
+        return contours.map(p => {
+            const poly = new Polygon(p);
+            const isOuter = poly.area < 0;
+            const result = new Polygon(p, !isOuter);
+            result.isOuter = isOuter;
+            result.areaAbs = Math.abs(poly.area);
+            return result;
+        });
+    }
+
+    async function loadFontFromFile(file) {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = async (e) => {
+                try {
+                    font = await opentype.parse(e.target.result);
+                    resolve(true);
+                } catch (err) {
+                    reject(err);
+                }
+            };
+            reader.onerror = () => reject(new Error('读取文件失败'));
+            reader.readAsArrayBuffer(file);
+        });
+    }
+
+    function earcutTriangulate(outer, holes) {
+        const data = [outer.points.map(p => [p.x, p.y]).flat()];
+        holes.forEach(h => data.push(h.points.map(p => [p.x, p.y]).flat()));
+        const flat = data.flat(), dim = 2;
+        
+        const holeIdx = [];
+        let offset = data[0].length / dim;
+        for (let i = 0; i < holes.length; i++) {
+            holeIdx.push(offset);
+            offset += holes[i].points.length;
+        }
+        
+        const res = earcut(flat, holeIdx, dim);
+        const tris = [];
+        for (let i = 0; i < res.length; i += 3) {
+            tris.push([
+                new Point(flat[res[i] * dim], flat[res[i] * dim + 1]),
+                new Point(flat[res[i + 1] * dim], flat[res[i + 1] * dim + 1]),
+                new Point(flat[res[i + 2] * dim], flat[res[i + 2] * dim + 1])
+            ]);
+        }
+        return tris;
+    }
+
+    const app = {
+        contours: [], tris: [], canvas: null, ctx: null,
+        init() {
+            try {
+                this.canvas = document.getElementById('mainCanvas');
+                this.ctx = this.canvas.getContext('2d');
+                
+                if (!this.canvas || !this.ctx) {
+                    throw new Error('Canvas初始化失败');
+                }
+                
+                if (typeof earcut === 'undefined') {
+                    throw new Error('Earcut库未加载');
+                }
+                
+                this.bindEvents();
+                this.renderSteps();
+                this.resize();
+                
+                console.log('应用初始化完成');
+            } catch (err) {
+                console.error('初始化错误:', err);
+                document.getElementById('statusText').innerText = `❌ 初始化失败: ${err.message}`;
+            }
+        },
+        bindEvents() {
+            document.getElementById('fontUpload').addEventListener('change', (e) => {
+                this.handleFontUpload(e);
+            });
+            window.addEventListener('resize', () => this.resize());
+        },
+        resize() {
+            const w = this.canvas.parentNode.clientWidth;
+            const h = this.canvas.parentNode.clientHeight;
+            this.canvas.width = w;
+            this.canvas.height = h;
+            this.draw();
+        },
+        buildContourHierarchy(contours) {
+            const outers = contours.filter(c => c.isOuter);
+            const inners = contours.filter(c => !c.isOuter);
+            
+            outers.sort((a, b) => b.areaAbs - a.areaAbs);
+            inners.sort((a, b) => b.areaAbs - a.areaAbs);
+            
+            for (const outer of outers) {
+                outer.children = [];
+            }
+            
+            for (const inner of inners) {
+                let minEnclosingArea = Infinity;
+                let parent = null;
+                
+                for (const outer of outers) {
+                    if (outer.contains(inner.center)) {
+                        if (outer.areaAbs < minEnclosingArea) {
+                            minEnclosingArea = outer.areaAbs;
+                            parent = outer;
+                        }
+                    }
+                }
+                
+                if (parent !== null) {
+                    parent.children.push(inner);
+                }
+            }
+            
+            return outers;
+        },
+        async processChar() {
+            const c = document.getElementById('charInput').value.trim() || '明';
+            document.getElementById('loading').classList.remove('hidden');
+            document.getElementById('statusText').innerText = `正在解析：${c}`;
+            
+            await new Promise(r => setTimeout(r, 100));
+            
+            this.contours = font ? parseGlyphFromFont(c) : [];
+            
+            if (this.contours.length === 0) {
+                document.getElementById('loading').classList.add('hidden');
+                document.getElementById('statusText').innerText = '⚠️ 请先上传字体文件';
+                return;
+            }
+            
+            const hierarchy = this.buildContourHierarchy(this.contours);
+            
+            this.tris = [];
+            hierarchy.forEach(outer => {
+                const holes = outer.children || [];
+                this.tris.push(...earcutTriangulate(outer, holes));
+            });
+            
+            this.draw();
+            this.updateStats();
+            document.getElementById('loading').classList.add('hidden');
+            document.getElementById('statusText').innerText = `✅ 完成："${c}" 三角化`;
+        },
+        async handleFontUpload(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+            
+            document.getElementById('loading').classList.remove('hidden');
+            document.getElementById('statusText').innerText = `正在加载字体: ${file.name}`;
+            
+            try {
+                await loadFontFromFile(file);
+                document.getElementById('statusText').innerText = `✅ 字体加载成功: ${file.name}`;
+                this.processChar();
+            } catch (err) {
+                console.error('字体加载失败:', err);
+                document.getElementById('statusText').innerText = '❌ 字体加载失败，请选择有效的TTF/OTF文件';
+            }
+            
+            document.getElementById('loading').classList.add('hidden');
+        },
+        draw() {
+            if (!this.ctx || !this.canvas) {
+                console.warn('Canvas未初始化');
+                return;
+            }
+            
+            const ctx = this.ctx;
+            const w = this.canvas.width;
+            const h = this.canvas.height;
+            
+            ctx.clearRect(0, 0, w, h);
+            
+            ctx.save();
+            ctx.translate(w / 2 - 120, h / 2 - 120);
+            ctx.scale(1.2, 1.2);
+            
+            const mode = document.getElementById('renderMode').value;
+            
+            if (mode === 'triangulation') {
+                ctx.fillStyle = 'rgba(59, 130, 246, 0.2)';
+                ctx.strokeStyle = 'rgba(59, 130, 246, 0.5)';
+                ctx.lineWidth = 1;
+                this.tris.forEach(tri => {
+                    ctx.beginPath();
+                    ctx.moveTo(tri[0].x, tri[0].y);
+                    ctx.lineTo(tri[1].x, tri[1].y);
+                    ctx.lineTo(tri[2].x, tri[2].y);
+                    ctx.closePath();
+                    ctx.fill();
+                    ctx.stroke();
+                });
+                
+                ctx.fillStyle = '#1d4ed8';
+                this.tris.flat().forEach(p => {
+                    ctx.beginPath();
+                    ctx.arc(p.x, p.y, 2, 0, Math.PI * 2);
+                    ctx.fill();
+                });
+            }
+            
+            ctx.strokeStyle = '#22c55e';
+            ctx.lineWidth = 2;
+            this.contours.filter(x => !x.isHole).forEach(poly => {
+                ctx.beginPath();
+                ctx.moveTo(poly.points[0].x, poly.points[0].y);
+                for (let i = 1; i < poly.points.length; i++) {
+                    ctx.lineTo(poly.points[i].x, poly.points[i].y);
+                }
+                ctx.closePath();
+                ctx.stroke();
+            });
+            
+            ctx.strokeStyle = '#ef4444';
+            this.contours.filter(x => x.isHole).forEach(poly => {
+                ctx.beginPath();
+                ctx.moveTo(poly.points[0].x, poly.points[0].y);
+                for (let i = 1; i < poly.points.length; i++) {
+                    ctx.lineTo(poly.points[i].x, poly.points[i].y);
+                }
+                ctx.closePath();
+                ctx.stroke();
+            });
+            
+            ctx.restore();
+        },
+        updateStats() {
+            const v = new Set(this.tris.flat().map(p => `${p.x},${p.y}`)).size;
+            document.getElementById('statsText').innerText = `顶点: ${v} | 轮廓: ${this.contours.length} | 三角形: ${this.tris.length}`;
+        },
+        renderSteps() {
+            const steps = [
+                { title: "1. 轮廓生成", desc: "生成汉字轮廓数据" },
+                { title: "2. 拓扑构建", desc: "识别外轮廓与内孔洞" },
+                { title: "3. 约束三角化", desc: "Earcut带洞剖分" },
+                { title: "4. 结果渲染", desc: "Canvas 2D绘制" }
+            ];
+            document.getElementById('stepsContainer').innerHTML = steps.map((s, idx) => `
+                <div class="step-card p-3 rounded-lg cursor-pointer hover:bg-gray-50 ${idx === 0 ? 'active' : ''}" onclick="app.setStep(${idx})">
+                    <div class="font-medium text-sm text-gray-900">${s.title}</div>
+                    <div class="text-xs text-gray-500 mt-1">${s.desc}</div>
+                </div>
+            `).join('');
+        },
+        setStep(idx) {
+            document.querySelectorAll('.step-card').forEach((el, i) => el.classList.toggle('active', i === idx));
+        },
+        exportJson() {
+            const data = {
+                char: document.getElementById('charInput').value,
+                contours: this.contours,
+                triangles: this.tris
+            };
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)]));
+            a.download = `glyph-${data.char}.json`;
+            a.click();
+        },
+        reset() {
+            document.getElementById('charInput').value = '明';
+            document.getElementById('renderMode').value = 'original';
+            this.processChar();
+        }
+    };
+
+    window.onload = () => app.init();
+</script>
+</body>
+</html>

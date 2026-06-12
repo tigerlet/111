@@ -62,6 +62,13 @@ No installation required. Simply open `font2tri_good.html` in your web browser.
 
 This project is open source and available for educational purposes.
 
+## Author
+
+Yuming Xu
+
+---
+
+
 ## Acknowledgments
 
 - [Earcut](https://github.com/mapbox/earcut) - Fast polygon triangulation
